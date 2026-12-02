@@ -379,6 +379,9 @@ $allowedPages = [
     'protheus-consulta-edi',
     'protheus-ler-edi',
     'protheus-monitor-pedidos-erro',
+    'protheus-rastreio-documento',
+    'protheus-rastreio-dia',
+    'protheus-rastreio-mes',
     'protheus-consulta-sql',
     'tasks',
     'rastreamento-ssw',
@@ -863,6 +866,9 @@ $menuSections = [
         ['id' => 'protheus-config', 'label' => 'Config Protheus'],
         ['id' => 'protheus-monitor-romaneio', 'label' => 'Monitor de Romaneio'],
         ['id' => 'protheus-monitor-pedidos', 'label' => 'Monitor de Pedidos'],
+        ['id' => 'protheus-rastreio-documento', 'label' => 'Rastreio CPF/codigo'],
+        ['id' => 'protheus-rastreio-dia', 'label' => 'Rastreio por dia'],
+        ['id' => 'protheus-rastreio-mes', 'label' => 'Rastreio por mês'],
         ['id' => 'protheus-monitor-nfe', 'label' => 'Monitor NF-e SEFAZ'],
         ['id' => 'protheus-consulta-edi', 'label' => 'Monitor EDI'],
         ['id' => 'protheus-ler-edi', 'label' => 'Ler EDI'],
@@ -1343,6 +1349,9 @@ if ($page === 'protheus-monitor-pedidos' && ($_GET['export'] ?? '') === 'xlsx') 
         }
         $marketplace = trim((string) ($_GET['marketplace'] ?? ''));
         $filterDoc = trim((string) ($_GET['doc'] ?? ''));
+        if ($filterDoc === '' && (string) ($_GET['doc_keep'] ?? '') === '1') {
+            $filterDoc = trim((string) ($_SESSION['monitor_pedidos_doc_batch'] ?? ''));
+        }
         $filterPedMarketplace = trim((string) ($_GET['ped_marketplace'] ?? ''));
         $filterCpfCnpj = trim((string) ($_GET['cpf_cnpj'] ?? ''));
         $saidaDe = trim((string) ($_GET['saida_de'] ?? ''));
@@ -1364,6 +1373,135 @@ if ($page === 'protheus-monitor-pedidos' && ($_GET['export'] ?? '') === 'xlsx') 
             $filtroRomaneio,
             $filtroEdi,
             $filtroSefaz
+        );
+        $fileName = basename($filePath);
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="' . $fileName . '"');
+        header('Content-Length: ' . (string) filesize($filePath));
+        readfile($filePath);
+        @unlink($filePath);
+    } catch (Throwable $exception) {
+        http_response_code(500);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo 'Erro ao exportar: ' . $exception->getMessage();
+    }
+    exit;
+}
+
+if ($page === 'protheus-rastreio-mes' && ($_GET['export'] ?? '') === 'xlsx') {
+    try {
+        $settings = $app['protheusSettingsRepository']->getSettings();
+        if ($settings === null) {
+            throw new RuntimeException('Configure o Protheus antes de exportar.');
+        }
+        if (!$app['protheusConnectionService']->isDriverAvailable()) {
+            throw new RuntimeException('Driver SQL Server nao disponivel neste PHP.');
+        }
+
+        $dataCorte = \App\Repositories\ProtheusSettingsRepository::resolveDataCorte($settings);
+        $filial = trim((string) ($_GET['filial'] ?? '0101'));
+        $mes = trim((string) ($_GET['mes'] ?? date('Y-m')));
+        $marketplace = trim((string) ($_GET['marketplace'] ?? ''));
+        $somenteAtivos = ($_GET['somente_ativos'] ?? '0') === '1';
+        $somenteDuplicados = ($_GET['incluir_um_pedido'] ?? '0') !== '1';
+
+        $filePath = $app['protheusPedidosMonitorService']->exportRastreioMesToXlsx(
+            $filial,
+            $mes,
+            $dataCorte,
+            $marketplace,
+            $somenteAtivos,
+            $somenteDuplicados
+        );
+        $fileName = basename($filePath);
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="' . $fileName . '"');
+        header('Content-Length: ' . (string) filesize($filePath));
+        readfile($filePath);
+        @unlink($filePath);
+    } catch (Throwable $exception) {
+        http_response_code(500);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo 'Erro ao exportar: ' . $exception->getMessage();
+    }
+    exit;
+}
+
+if ($page === 'protheus-rastreio-dia' && ($_GET['export'] ?? '') === 'xlsx') {
+    try {
+        $settings = $app['protheusSettingsRepository']->getSettings();
+        if ($settings === null) {
+            throw new RuntimeException('Configure o Protheus antes de exportar.');
+        }
+        if (!$app['protheusConnectionService']->isDriverAvailable()) {
+            throw new RuntimeException('Driver SQL Server nao disponivel neste PHP.');
+        }
+
+        $dataCorte = \App\Repositories\ProtheusSettingsRepository::resolveDataCorte($settings);
+        $filial = trim((string) ($_GET['filial'] ?? '0101'));
+        $dia = trim((string) ($_GET['dia'] ?? date('Y-m-d')));
+        if ($dia === '') {
+            $dia = date('Y-m-d');
+        }
+        if ($dia < $dataCorte) {
+            $dia = $dataCorte;
+        }
+        $marketplace = trim((string) ($_GET['marketplace'] ?? ''));
+        $somenteAtivos = ($_GET['somente_ativos'] ?? '0') === '1';
+
+        $filePath = $app['protheusPedidosMonitorService']->exportRastreioDiaToXlsx(
+            $filial,
+            $dia,
+            $marketplace,
+            $somenteAtivos
+        );
+        $fileName = basename($filePath);
+        header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        header('Content-Disposition: attachment; filename="' . $fileName . '"');
+        header('Content-Length: ' . (string) filesize($filePath));
+        readfile($filePath);
+        @unlink($filePath);
+    } catch (Throwable $exception) {
+        http_response_code(500);
+        header('Content-Type: text/plain; charset=utf-8');
+        echo 'Erro ao exportar: ' . $exception->getMessage();
+    }
+    exit;
+}
+
+if ($page === 'protheus-rastreio-documento' && ($_GET['export'] ?? '') === 'xlsx') {
+    try {
+        $settings = $app['protheusSettingsRepository']->getSettings();
+        if ($settings === null) {
+            throw new RuntimeException('Configure o Protheus antes de exportar.');
+        }
+        if (!$app['protheusConnectionService']->isDriverAvailable()) {
+            throw new RuntimeException('Driver SQL Server nao disponivel neste PHP.');
+        }
+
+        $dataCorte = \App\Repositories\ProtheusSettingsRepository::resolveDataCorte($settings);
+        $filial = trim((string) ($_GET['filial'] ?? '0101'));
+        $emissaoDe = trim((string) ($_GET['emissao_de'] ?? $dataCorte));
+        $emissaoAte = trim((string) ($_GET['emissao_ate'] ?? date('Y-m-d')));
+        if ($emissaoDe === '') {
+            $emissaoDe = $dataCorte;
+        }
+        if ($emissaoDe < $dataCorte) {
+            $emissaoDe = $dataCorte;
+        }
+        $cpfCnpj = trim((string) ($_GET['cpf_cnpj'] ?? ''));
+        $codCliente = trim((string) ($_GET['cod_cliente'] ?? ''));
+        $marketplace = trim((string) ($_GET['marketplace'] ?? ''));
+        $somenteAtivos = ($_GET['somente_ativos'] ?? '0') === '1';
+
+        $filePath = $app['protheusPedidosMonitorService']->exportRastreioDocumentoToXlsx(
+            $filial,
+            $emissaoDe,
+            $emissaoAte,
+            $cpfCnpj,
+            $marketplace,
+            $somenteAtivos,
+            $codCliente
         );
         $fileName = basename($filePath);
         header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -2108,7 +2246,7 @@ if (in_array($page, ['login', 'forgot-password', 'reset-password'], true)) {
         .wct-code-shell__frame { width: 100%; height: calc(100vh - 8px); min-height: calc(100vh - 8px); border: 0; display: block; background: #fff; }
     </style>
 </head>
-<body class="<?= in_array($page, ['protheus-monitor-romaneio', 'protheus-monitor-pedidos', 'protheus-monitor-nfe', 'protheus-consulta-edi', 'protheus-ler-edi', 'protheus-monitor-pedidos-erro', 'protheus-consulta-sql', 'ml-dashboard', 'ml-ads-report', 'ml-catalogos', 'ml-campanhas', 'ml-campanhas-pendentes', 'ml-campanhas-ativas', 'ml-anuncios-inativos', 'ml-redimensionar', 'tasks'], true) ? 'page-protheus-monitor-full' : '' ?><?= $isWctCodeModulePage ? ' page-wct-code-full' : '' ?>">
+<body class="<?= in_array($page, ['protheus-monitor-romaneio', 'protheus-monitor-pedidos', 'protheus-monitor-nfe', 'protheus-consulta-edi', 'protheus-ler-edi', 'protheus-monitor-pedidos-erro', 'protheus-rastreio-documento', 'protheus-rastreio-dia', 'protheus-rastreio-mes', 'protheus-consulta-sql', 'ml-dashboard', 'ml-ads-report', 'ml-catalogos', 'ml-campanhas', 'ml-campanhas-pendentes', 'ml-campanhas-ativas', 'ml-anuncios-inativos', 'ml-redimensionar', 'tasks'], true) ? 'page-protheus-monitor-full' : '' ?><?= $isWctCodeModulePage ? ' page-wct-code-full' : '' ?>">
 <div class="layout">
     <aside class="sidebar">
         <div class="brand">
@@ -2155,12 +2293,15 @@ if (in_array($page, ['login', 'forgot-password', 'reset-password'], true)) {
                     </nav>
                 </div>
             <?php endif; ?>
-            <?php if (in_array($page, ['protheus-config', 'protheus-monitor-romaneio', 'protheus-monitor-pedidos', 'protheus-monitor-nfe', 'protheus-consulta-edi', 'protheus-ler-edi', 'protheus-monitor-pedidos-erro', 'protheus-consulta-sql'], true)): ?>
+            <?php if (in_array($page, ['protheus-config', 'protheus-monitor-romaneio', 'protheus-monitor-pedidos', 'protheus-rastreio-documento', 'protheus-rastreio-dia', 'protheus-rastreio-mes', 'protheus-monitor-nfe', 'protheus-consulta-edi', 'protheus-ler-edi', 'protheus-monitor-pedidos-erro', 'protheus-consulta-sql'], true)): ?>
                 <div class="subnav-sticky">
                     <nav class="subnav">
                         <a href="<?= htmlspecialchars(portal_wct_public_path($baseUrl, 'index.php?page=protheus-config')) ?>" class="<?= $page === 'protheus-config' ? 'active' : '' ?>">Config Protheus</a>
                         <a href="<?= htmlspecialchars(portal_wct_public_path($baseUrl, 'index.php?page=protheus-monitor-romaneio')) ?>" class="<?= $page === 'protheus-monitor-romaneio' ? 'active' : '' ?>">Monitor de Romaneio</a>
                         <a href="<?= htmlspecialchars(portal_wct_public_path($baseUrl, 'index.php?page=protheus-monitor-pedidos')) ?>" class="<?= $page === 'protheus-monitor-pedidos' ? 'active' : '' ?>">Monitor de Pedidos</a>
+                        <a href="<?= htmlspecialchars(portal_wct_public_path($baseUrl, 'index.php?page=protheus-rastreio-documento')) ?>" class="<?= $page === 'protheus-rastreio-documento' ? 'active' : '' ?>">Rastreio CPF/codigo</a>
+                        <a href="<?= htmlspecialchars(portal_wct_public_path($baseUrl, 'index.php?page=protheus-rastreio-dia')) ?>" class="<?= $page === 'protheus-rastreio-dia' ? 'active' : '' ?>">Rastreio por dia</a>
+                        <a href="<?= htmlspecialchars(portal_wct_public_path($baseUrl, 'index.php?page=protheus-rastreio-mes')) ?>" class="<?= $page === 'protheus-rastreio-mes' ? 'active' : '' ?>">Rastreio por mês</a>
                         <a href="<?= htmlspecialchars(portal_wct_public_path($baseUrl, 'index.php?page=protheus-monitor-nfe')) ?>" class="<?= $page === 'protheus-monitor-nfe' ? 'active' : '' ?>">Monitor NF-e SEFAZ</a>
                         <a href="<?= htmlspecialchars(portal_wct_public_path($baseUrl, 'index.php?page=protheus-consulta-edi')) ?>" class="<?= $page === 'protheus-consulta-edi' ? 'active' : '' ?>">Monitor EDI</a>
                         <a href="<?= htmlspecialchars(portal_wct_public_path($baseUrl, 'index.php?page=protheus-ler-edi')) ?>" class="<?= $page === 'protheus-ler-edi' ? 'active' : '' ?>">Ler EDI</a>

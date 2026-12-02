@@ -67,6 +67,9 @@ class PortalAuthService
                 'label' => 'Protheus',
                 'pages' => [
                     'protheus-config', 'protheus-monitor-romaneio', 'protheus-monitor-pedidos',
+                    'protheus-rastreio-documento',
+                    'protheus-rastreio-dia',
+                    'protheus-rastreio-mes',
                     'protheus-monitor-nfe', 'protheus-consulta-edi', 'protheus-ler-edi',
                     'protheus-monitor-pedidos-erro', 'protheus-consulta-sql',
                 ],
