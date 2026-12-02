@@ -83,6 +83,10 @@ class ProtheusPedidosMonitorService
 
     private ?string $za4ErroCol = null;
 
+    private ?string $za4HoraCol = null;
+
+    private ?string $za4DtCriCol = null;
+
     /** @var list<string>|null */
     private ?array $sc5StatusCols = null;
 
@@ -105,7 +109,7 @@ class ProtheusPedidosMonitorService
             'PED_Marketplace' => 'Pedido MKP',
             'F2_DOC' => 'Nota fiscal',
             'F2_SERIE' => 'Serie',
-            'DT_PEDIDO' => 'Data pedido',
+            'DT_PEDIDO' => 'Data/hora pedido',
             'F2_EMISSAO' => 'Data NF',
             'DT_APROVACAO' => 'Aprovacao',
             'STATUS_SC5' => 'Status pedido (SC5)',
@@ -3330,6 +3334,11 @@ SQL;
                 . '</span>';
         }
 
+        if ($columnKey === 'DT_PEDIDO') {
+            return '<span style="white-space:nowrap;">'
+                . htmlspecialchars($this->displayCellText($columnKey, $value), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+                . '</span>';
+        }
         if ($columnKey === 'ROMANEIO' && $raw === '') {
             return '<span class="cell-empty-alert">SEM Nº ROMANEIO</span>';
         }
@@ -4391,6 +4400,20 @@ ORDER BY C6.C6_NUM, C6.C6_ITEM';
             . "SUBSTRING({$columnExpr}, 7, 2) + '/' + SUBSTRING({$columnExpr}, 5, 2) + '/' + SUBSTRING({$columnExpr}, 1, 4) END";
     }
 
+    /** Data do pedido (dd/mm/aaaa) com a hora da integracao ZA4, quando existir. */
+    private function protheusDateWithOptionalTimeExpr(string $dateExpr, ?string $timeExpr): string
+    {
+        if ($timeExpr === null || $timeExpr === '') {
+            return $dateExpr;
+        }
+
+        $time = 'COALESCE(' . $timeExpr . ", '')";
+
+        return "CASE WHEN ({$dateExpr}) = '' THEN '' "
+            . "WHEN {$time} = '' THEN ({$dateExpr}) "
+            . "ELSE ({$dateExpr}) + ' ' + {$time} END";
+    }
+
     /**
      * @param array{params: array<string, string>, cpfs: list<string>, filtro_marketplace: string} $ctx
      * @return array{select: string, from: string, where: string, order: string, bind: array<string, string>}
@@ -4437,6 +4460,7 @@ ORDER BY C6.C6_NUM, C6.C6_ITEM';
         $dtPedidoExpr = $sc5EmissaoCol !== ''
             ? $this->protheusDateExpr($sc5EmissaoRaw)
             : $this->protheusDateExpr($nfEmissaoRaw);
+        $dtPedidoExpr = $this->protheusDateWithOptionalTimeExpr($dtPedidoExpr, $za4Apply['hora_expr'] ?? null);
 
         $select = 'SELECT
     RTRIM(SC5.C5_FILIAL) AS F2_FILIAL,
@@ -4740,6 +4764,21 @@ LEFT JOIN {$sf2}
         if ($za4ErroCol !== '') {
             $za4Select[] = 'RTRIM(Z.' . $za4ErroCol . ') AS za4_erro';
         }
+        $za4HoraCol = $this->za4HoraColumn($pdo);
+        if ($za4HoraCol !== '') {
+            $za4Select[] = 'RTRIM(Z.' . $za4HoraCol . ') AS za4_hora';
+        }
+        $za4DtCriCol = $this->za4DtCriColumn($pdo);
+        if ($za4DtCriCol !== '') {
+            $za4Select[] = 'RTRIM(Z.' . $za4DtCriCol . ') AS za4_dtcri';
+        }
+        $horaParts = [];
+        if ($za4HoraCol !== '') {
+            $horaParts[] = "NULLIF(RTRIM(ZA4.za4_hora), '')";
+        }
+        if ($za4DtCriCol !== '') {
+            $horaParts[] = "NULLIF(SUBSTRING(REPLACE(RTRIM(ZA4.za4_dtcri), 'T', ' '), 12, 5), '')";
+        }
 
         return [
             'sql' => 'OUTER APPLY (
@@ -4760,7 +4799,26 @@ LEFT JOIN {$sf2}
             'erro_select' => $za4ErroCol !== ''
                 ? "NULLIF(RTRIM(ZA4.za4_erro), '') AS ERRO_ZA4"
                 : "'' AS ERRO_ZA4",
+            'hora_expr' => $horaParts === [] ? null : implode(', ', $horaParts),
         ];
+    }
+
+    private function za4HoraColumn(PDO $pdo): string
+    {
+        if ($this->za4HoraCol === null) {
+            $this->za4HoraCol = ProtheusZa4LexosSchema::resolveZa4HoraColumn($pdo) ?? '';
+        }
+
+        return $this->za4HoraCol;
+    }
+
+    private function za4DtCriColumn(PDO $pdo): string
+    {
+        if ($this->za4DtCriCol === null) {
+            $this->za4DtCriCol = ProtheusZa4LexosSchema::resolveZa4DataCriacaoColumn($pdo) ?? '';
+        }
+
+        return $this->za4DtCriCol;
     }
 
     /**

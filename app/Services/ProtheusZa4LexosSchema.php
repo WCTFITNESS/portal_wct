@@ -319,6 +319,176 @@ OUTER APPLY (
             ?? self::pickColumnContaining($cols, 'IDHUB');
     }
 
+    /** Data do pedido de venda (SC5). */
+    public static function resolveSc5EmissaoColumn(PDO $pdo): ?string
+    {
+        $cols = self::tableColumns($pdo, 'SC5010');
+        foreach (['C5_EMISSAO', 'C5_DATA', 'C5_ZDTENV', 'C5_EMISS', 'C5_DATEMIS'] as $candidate) {
+            if (in_array($candidate, $cols, true)) {
+                return $candidate;
+            }
+        }
+
+        return self::pickColumnContaining($cols, 'EMISSAO')
+            ?? self::pickColumnContaining($cols, 'EMIS');
+    }
+
+    /** Canal / origem do pedido (SC5 custom). */
+    public static function resolveSc5OrigemColumn(PDO $pdo): ?string
+    {
+        $cols = self::tableColumns($pdo, 'SC5010');
+        foreach (['C5_ZORIGEM', 'C5_ORIGEM', 'C5_ZCANAL', 'C5_CANAL', 'C5_ZMKT', 'C5_ZFONTE'] as $candidate) {
+            if (in_array($candidate, $cols, true)) {
+                return $candidate;
+            }
+        }
+
+        return self::pickColumnContaining($cols, 'ORIGEM')
+            ?? self::pickColumnContaining($cols, 'CANAL');
+    }
+
+    /** Usuario que interagiu / aprovou no SC5 (nome varia por customizacao). */
+    public static function resolveSc5UsuarioColumn(PDO $pdo): ?string
+    {
+        $cols = self::tableColumns($pdo, 'SC5010');
+        foreach ([
+            'C5_ZUSUAPRO', 'C5_USUAPR', 'C5_ZUSUAPR', 'C5_USERAPR', 'C5_USUARIO',
+            'C5_ZUSER', 'C5_USER', 'C5_LIBEROK', 'C5_ZLIBAPR', 'C5_ZUSU',
+        ] as $candidate) {
+            if (in_array($candidate, $cols, true)) {
+                return $candidate;
+            }
+        }
+
+        $usuario = self::pickColumnContaining($cols, 'USUAPR')
+            ?? self::pickColumnContaining($cols, 'USUARIO');
+        if ($usuario !== null) {
+            return $usuario;
+        }
+
+        foreach ($cols as $col) {
+            if (str_contains($col, 'USER') && !str_contains($col, 'UPD')) {
+                return $col;
+            }
+        }
+
+        return null;
+    }
+
+    /** Usuario no cadastro ZA4 (integracao Lexos). */
+    public static function resolveZa4UsuarioColumn(PDO $pdo): ?string
+    {
+        $cols = self::tableColumns($pdo, 'ZA4010');
+        foreach ([
+            'ZA4_USUARIO', 'ZA4_USER', 'ZA4_ZUSER', 'ZA4_USUAPR', 'ZA4_ZUSUAPR', 'ZA4_OPER',
+        ] as $candidate) {
+            if (in_array($candidate, $cols, true)) {
+                return $candidate;
+            }
+        }
+
+        return self::pickColumnContaining($cols, 'USUAPR')
+            ?? self::pickColumnContaining($cols, 'USUARIO');
+    }
+
+    /** Marketplace no ZA4. */
+    public static function resolveZa4MarketColumn(PDO $pdo): ?string
+    {
+        $cols = self::tableColumns($pdo, 'ZA4010');
+
+        return self::pickColumn($cols, ['ZA4_MARKET', 'ZA4_MKT', 'ZA4_ZMAKET', 'ZA4_CANAL']);
+    }
+
+    /** Status / situacao no ZA4 (integracao). */
+    public static function resolveZa4StatusColumn(PDO $pdo): ?string
+    {
+        $cols = self::tableColumns($pdo, 'ZA4010');
+
+        return self::pickColumn($cols, ['ZA4_STATUS', 'ZA4_SIT', 'ZA4_SITUAC', 'ZA4_SITINT', 'ZA4_SITPED'])
+            ?? self::pickColumnContaining($cols, 'STATUS')
+            ?? self::pickColumnContaining($cols, 'SITPED');
+    }
+
+    /** Hora do pedido na integracao ZA4 (varchar HH:MM). */
+    public static function resolveZa4HoraColumn(PDO $pdo): ?string
+    {
+        $cols = self::tableColumns($pdo, 'ZA4010');
+
+        return self::pickColumn($cols, ['ZA4_HORA', 'ZA4_HRPED', 'ZA4_HRCRI', 'ZA4_HORACR']);
+    }
+
+    /** Data/hora de criacao do pedido na integracao ZA4. */
+    public static function resolveZa4DataCriacaoColumn(PDO $pdo): ?string
+    {
+        $cols = self::tableColumns($pdo, 'ZA4010');
+
+        return self::pickColumn($cols, ['ZA4_DTCRI', 'ZA4_DTINC', 'ZA4_DTCAD']);
+    }
+
+    /** Mensagem de erro / observacao no ZA4. */
+    public static function resolveZa4ErroColumn(PDO $pdo): ?string
+    {
+        $cols = self::tableColumns($pdo, 'ZA4010');
+
+        return self::pickColumn($cols, ['ZA4_ERRO', 'ZA4_MSG', 'ZA4_MSGER', 'ZA4_MENSAG', 'ZA4_LOG', 'ZA4_OBS', 'ZA4_OBSERV']);
+    }
+
+    /**
+     * Campos de status/situacao no SC5 (customizacoes variam por ambiente).
+     *
+     * @return list<string>
+     */
+    /** Coluna de SKU/codigo no item do pedido (SC6). */
+    public static function resolveSc6SkuColumn(PDO $pdo): ?string
+    {
+        $cols = self::tableColumns($pdo, 'SC6010');
+        if ($cols === []) {
+            return null;
+        }
+
+        return self::pickColumn($cols, [
+            'C6_ZSKU', 'C6_SKU', 'C6_CODSKU', 'C6_CODIGO', 'C6_COD', 'C6_PRODUTO', 'C6_PROD',
+        ]) ?? 'C6_PRODUTO';
+    }
+
+    public static function resolveSc6QtyColumn(PDO $pdo): ?string
+    {
+        $cols = self::tableColumns($pdo, 'SC6010');
+        if ($cols === []) {
+            return null;
+        }
+
+        return self::pickColumn($cols, ['C6_QTDVEN', 'C6_QTD', 'C6_QUANT', 'C6_QTDE']) ?? 'C6_QTDVEN';
+    }
+
+    public static function resolveSc5PedidoStatusColumns(PDO $pdo): array
+    {
+        $cols = self::tableColumns($pdo, 'SC5010');
+        $found = [];
+        foreach ([
+            'C5_CONAPRO', 'C5_BLQ', 'C5_LIBEROK', 'C5_MSBLQL', 'C5_NOTA', 'C5_FECENT',
+            'C5_FECHA', 'C5_TIPO', 'C5_ZSTATUS', 'C5_STATUS', 'C5_SIT', 'C5_SITUAC',
+        ] as $candidate) {
+            if (in_array($candidate, $cols, true)) {
+                $found[] = $candidate;
+            }
+        }
+
+        foreach ($cols as $col) {
+            if (count($found) >= 8) {
+                break;
+            }
+            if (!str_starts_with($col, 'C5_')) {
+                continue;
+            }
+            if (preg_match('/(SIT|STAT|LIBER|BLQ|CANC|FECENT|MSBLQ)/i', $col) && !in_array($col, $found, true)) {
+                $found[] = $col;
+            }
+        }
+
+        return $found;
+    }
+
     /**
      * @return list<string>
      */
