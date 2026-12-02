@@ -115,6 +115,7 @@ class ProtheusPedidosMonitorService
             'COD_CLIENTE' => 'Cod. cliente',
             'CPF_CNPJ' => 'CPF/CNPJ',
             'RAZAO_SOCIAL' => 'Nome do cliente',
+            'SKUS_PEDIDO' => 'SKU',
             'DT_APROVACAO' => 'Aprovacao',
             'STATUS_SC5' => 'Status pedido (SC5)',
             'STATUS_ZA4' => 'Status integracao (ZA4)',
@@ -3421,7 +3422,7 @@ SQL;
 
         $total = $this->fetchRastreioDocumentoTotal($pdo, $ctx);
         $rows = $this->fetchRastreioDocumentoPage($pdo, $ctx, $offset, $perPage);
-        $rows = $this->finishRastreioDocumentoRows($rows);
+        $rows = $this->finishRastreioDocumentoRows($pdo, $rows);
         $totalPages = $total > 0 ? (int) ceil($total / $perPage) : 1;
 
         return [
@@ -3467,6 +3468,7 @@ SQL;
         $this->assertCpfCnpjRequired($ctx);
 
         $rows = $this->finishRastreioDocumentoRows(
+            $pdo,
             $this->fetchRastreioDocumentoPage($pdo, $ctx, 0, self::RASTREIO_DOC_MAX_ROWS)
         );
         $total = $this->fetchRastreioDocumentoTotal($pdo, $ctx);
@@ -3677,8 +3679,8 @@ SQL;
             ? $this->fetchRastreioDocumentoPage($pdo, $ctx, 0, $limit)
             : [];
         $rows = $somenteCpfDuplicados
-            ? $this->finishRastreioDocumentoRowsLeve($rows)
-            : $this->finishRastreioDocumentoRows($rows);
+            ? $this->finishRastreioDocumentoRowsLeve($pdo, $rows)
+            : $this->finishRastreioDocumentoRows($pdo, $rows);
         $groups = $this->groupRastreioRowsByCpf($rows);
         if ($somenteCpfDuplicados) {
             $groups = $this->filterRastreioGroupsComMaisDeUmPedido($groups);
@@ -3752,8 +3754,8 @@ SQL;
 
         $rows = $this->fetchRastreioDocumentoPage($pdo, $ctx, 0, self::RASTREIO_DOC_MAX_ROWS);
         $rows = $somenteCpfDuplicados
-            ? $this->finishRastreioDocumentoRowsLeve($rows)
-            : $this->finishRastreioDocumentoRows($rows);
+            ? $this->finishRastreioDocumentoRowsLeve($pdo, $rows)
+            : $this->finishRastreioDocumentoRows($pdo, $rows);
         $groups = $this->groupRastreioRowsByCpf($rows);
         if ($somenteCpfDuplicados) {
             $groups = $this->filterRastreioGroupsComMaisDeUmPedido($groups);
@@ -3804,7 +3806,16 @@ SQL;
         }
 
         $skuCol = $this->sc6SkuColumn($pdo);
-        if ($skuCol === '') {
+        $needsLookup = false;
+        foreach ($groups as $group) {
+            foreach ($group['rows'] ?? [] as $row) {
+                if (is_array($row) && !array_key_exists('SKU_ASSINATURA', $row)) {
+                    $needsLookup = true;
+                    break 2;
+                }
+            }
+        }
+        if ($needsLookup && $skuCol === '') {
             foreach ($groups as $i => $group) {
                 $groups[$i]['sku_compare_label'] = 'SC6 indisponivel';
                 $groups[$i]['sku_compare_code'] = 'unavailable';
@@ -3813,20 +3824,22 @@ SQL;
             return $groups;
         }
 
-        $pedidos = [];
-        foreach ($groups as $group) {
-            foreach ($group['rows'] ?? [] as $row) {
-                if (!is_array($row)) {
-                    continue;
-                }
-                $ped = $this->pedidoInternoKey($row['PED_INTERNO'] ?? '');
-                if ($ped !== '') {
-                    $pedidos[$ped] = $ped;
+        $skuMap = [];
+        if ($needsLookup) {
+            $pedidos = [];
+            foreach ($groups as $group) {
+                foreach ($group['rows'] ?? [] as $row) {
+                    if (!is_array($row)) {
+                        continue;
+                    }
+                    $ped = $this->pedidoInternoKey($row['PED_INTERNO'] ?? '');
+                    if ($ped !== '') {
+                        $pedidos[$ped] = $ped;
+                    }
                 }
             }
+            $skuMap = $this->lookupSkusByPedidosInternos($pdo, $filial, array_values($pedidos), $skuCol, $this->sc6QtyColumn($pdo));
         }
-
-        $skuMap = $this->lookupSkusByPedidosInternos($pdo, $filial, array_values($pedidos), $skuCol, $this->sc6QtyColumn($pdo));
 
         foreach ($groups as $gi => $group) {
             $signatures = [];
@@ -3837,7 +3850,14 @@ SQL;
                     continue;
                 }
                 $ped = $this->pedidoInternoKey($row['PED_INTERNO'] ?? '');
-                $pack = $ped !== '' && isset($skuMap[$ped]) ? $skuMap[$ped] : ['label' => '', 'signature' => ''];
+                if (array_key_exists('SKU_ASSINATURA', $row)) {
+                    $pack = [
+                        'label' => trim((string) ($row['SKUS_PEDIDO'] ?? '')),
+                        'signature' => trim((string) ($row['SKU_ASSINATURA'] ?? '')),
+                    ];
+                } else {
+                    $pack = $ped !== '' && isset($skuMap[$ped]) ? $skuMap[$ped] : ['label' => '', 'signature' => ''];
+                }
                 $row['SKUS_PEDIDO'] = $pack['label'];
                 $row['SKU_ASSINATURA'] = $pack['signature'];
                 $groups[$gi]['rows'][$ri] = $row;
@@ -3918,6 +3938,53 @@ SQL;
         return array_values(array_unique($variants));
     }
 
+    /**
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private function attachSkusToRastreioRows(PDO $pdo, array $rows): array
+    {
+        $skuCol = $this->sc6SkuColumn($pdo);
+        $filial = '';
+        $pedidos = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            if ($filial === '') {
+                $filial = trim((string) ($row['F2_FILIAL'] ?? ''));
+            }
+            $ped = $this->pedidoInternoKey($row['PED_INTERNO'] ?? '');
+            if ($ped !== '') {
+                $pedidos[$ped] = $ped;
+            }
+        }
+
+        $skuMap = [];
+        if ($skuCol !== '' && $pedidos !== []) {
+            $skuMap = $this->lookupSkusByPedidosInternos(
+                $pdo,
+                $filial,
+                array_values($pedidos),
+                $skuCol,
+                $this->sc6QtyColumn($pdo),
+                true
+            );
+        }
+
+        foreach ($rows as $i => $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $ped = $this->pedidoInternoKey($row['PED_INTERNO'] ?? '');
+            $pack = $ped !== '' && isset($skuMap[$ped]) ? $skuMap[$ped] : ['label' => '', 'signature' => ''];
+            $rows[$i]['SKUS_PEDIDO'] = $pack['label'];
+            $rows[$i]['SKU_ASSINATURA'] = $pack['signature'];
+        }
+
+        return $rows;
+    }
+
     private function sc6SkuColumn(PDO $pdo): string
     {
         if ($this->sc6SkuCol === null) {
@@ -3946,7 +4013,8 @@ SQL;
         string $filial,
         array $pedidosInternos,
         string $skuCol,
-        string $qtyCol
+        string $qtyCol,
+        bool $includeDeleted = false
     ): array {
         $sqlPedidos = [];
         foreach ($pedidosInternos as $rawPed) {
@@ -3967,6 +4035,8 @@ SQL;
 
         /** @var array<string, list<array{sku: string, qty: string}>> $linesByPedido */
         $linesByPedido = [];
+        /** @var array<string, list<array{sku: string, qty: string}>> $deletedByPedido */
+        $deletedByPedido = [];
 
         foreach (array_chunk($sqlPedidos, 80) as $chunk) {
             $placeholders = [];
@@ -3977,13 +4047,16 @@ SQL;
                 $params[$key] = $ped;
             }
 
+            $deletedSql = $includeDeleted ? '' : "
+    AND C6.D_E_L_E_T_ = ' '";
+            $deletedSelect = $includeDeleted ? ",
+    RTRIM(C6.D_E_L_E_T_) AS ITEM_DEL" : '';
             $sql = 'SELECT
     RTRIM(C6.C6_NUM) AS C6_NUM,
     RTRIM(C6.' . $skuCol . ') AS SKU,
-    RTRIM(' . $qtyExpr . ') AS QTD
+    RTRIM(' . $qtyExpr . ') AS QTD' . $deletedSelect . '
 FROM ' . $sc6 . '
-WHERE C6.C6_FILIAL = :filial
-    AND C6.D_E_L_E_T_ = \' \'
+WHERE C6.C6_FILIAL = :filial' . $deletedSql . '
     AND RTRIM(C6.C6_NUM) IN (' . implode(', ', $placeholders) . ')
 ORDER BY C6.C6_NUM, C6.C6_ITEM';
 
@@ -4006,7 +4079,21 @@ ORDER BY C6.C6_NUM, C6.C6_ITEM';
                 if ($qty === '' || $qty === '0') {
                     $qty = '1';
                 }
-                $linesByPedido[$ped][] = ['sku' => $sku, 'qty' => $qty];
+                $line = ['sku' => $sku, 'qty' => $qty];
+                $deleted = trim((string) ($row['ITEM_DEL'] ?? '')) !== '';
+                if ($deleted) {
+                    $deletedByPedido[$ped][] = $line;
+                } else {
+                    $linesByPedido[$ped][] = $line;
+                }
+            }
+        }
+
+        if ($includeDeleted) {
+            foreach ($deletedByPedido as $ped => $lines) {
+                if (!isset($linesByPedido[$ped])) {
+                    $linesByPedido[$ped] = $lines;
+                }
             }
         }
 
@@ -4035,7 +4122,7 @@ ORDER BY C6.C6_NUM, C6.C6_ITEM';
 
         $parts = [];
         foreach ($lines as $line) {
-            $parts[] = $line['sku'] . ' x' . $line['qty'];
+            $parts[] = $line['sku'] . ' x' . $this->formatSkuQty((string) $line['qty']);
         }
 
         $uniqueSkus = array_values(array_unique(array_map(static fn (array $line): string => $line['sku'], $lines)));
@@ -4045,6 +4132,24 @@ ORDER BY C6.C6_NUM, C6.C6_ITEM';
             'label' => implode(', ', $parts),
             'signature' => implode('|', $uniqueSkus),
         ];
+    }
+
+    private function formatSkuQty(string $qty): string
+    {
+        $qty = str_replace(',', '.', trim($qty));
+        if ($qty === '' || !is_numeric($qty)) {
+            return '1';
+        }
+
+        $number = (float) $qty;
+        if ($number <= 0) {
+            return '1';
+        }
+        if (abs($number - round($number)) < 0.0001) {
+            return (string) (int) round($number);
+        }
+
+        return rtrim(rtrim(number_format($number, 2, '.', ''), '0'), '.');
     }
 
     private function groupRastreioRowsByCpf(array $rows): array
@@ -4153,13 +4258,14 @@ ORDER BY C6.C6_NUM, C6.C6_ITEM';
      * @param list<array<string, mixed>> $rows
      * @return list<array<string, mixed>>
      */
-    private function finishRastreioDocumentoRows(array $rows): array
+    private function finishRastreioDocumentoRows(PDO $pdo, array $rows): array
     {
         if ($rows === []) {
             return $rows;
         }
 
         $rows = $this->enrichRowsWithStatuses($rows);
+        $rows = $this->attachSkusToRastreioRows($pdo, $rows);
 
         return array_map(fn (array $row): array => $this->normalizeRastreioDocumentoRow($row), $rows);
     }
@@ -4170,7 +4276,7 @@ ORDER BY C6.C6_NUM, C6.C6_ITEM';
      * @param list<array<string, mixed>> $rows
      * @return list<array<string, mixed>>
      */
-    private function finishRastreioDocumentoRowsLeve(array $rows): array
+    private function finishRastreioDocumentoRowsLeve(PDO $pdo, array $rows): array
     {
         if ($rows === []) {
             return $rows;
@@ -4180,6 +4286,7 @@ ORDER BY C6.C6_NUM, C6.C6_ITEM';
         foreach ($rows as $i => $row) {
             $rows[$i]['STATUS_ENTREGA'] = '';
         }
+        $rows = $this->attachSkusToRastreioRows($pdo, $rows);
 
         return array_map(fn (array $row): array => $this->normalizeRastreioDocumentoRow($row), $rows);
     }

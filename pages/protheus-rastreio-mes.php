@@ -359,7 +359,6 @@ function protheus_rastreio_mes_query(array $overrides = []): string
                                             } ?>
                                             <th><?= htmlspecialchars($label) ?></th>
                                         <?php endforeach; ?>
-                                        <th class="col-skus">SKUs do pedido (SC6)</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -376,12 +375,6 @@ function protheus_rastreio_mes_query(array $overrides = []): string
                                                 } ?>
                                                 <td><?= $monitorService->displayCellHtml((string) $key, $row[$key] ?? null) ?></td>
                                             <?php endforeach; ?>
-                                            <td class="col-skus"><?php
-                                                $skusPed = trim((string) ($row['SKUS_PEDIDO'] ?? ''));
-                                                echo $skusPed !== ''
-                                                    ? htmlspecialchars($skusPed)
-                                                    : '<span style="color:#94a3b8;">—</span>';
-                                            ?></td>
                                         </tr>
                                     <?php endforeach; ?>
                                 </tbody>
