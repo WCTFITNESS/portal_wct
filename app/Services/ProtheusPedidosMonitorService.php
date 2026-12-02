@@ -111,6 +111,10 @@ class ProtheusPedidosMonitorService
             'F2_SERIE' => 'Serie',
             'DT_PEDIDO' => 'Data/hora pedido',
             'F2_EMISSAO' => 'Data NF',
+            'PED_INTERNO' => 'Ped. Protheus',
+            'COD_CLIENTE' => 'Cod. cliente',
+            'CPF_CNPJ' => 'CPF/CNPJ',
+            'RAZAO_SOCIAL' => 'Nome do cliente',
             'DT_APROVACAO' => 'Aprovacao',
             'STATUS_SC5' => 'Status pedido (SC5)',
             'STATUS_ZA4' => 'Status integracao (ZA4)',
@@ -125,10 +129,6 @@ class ProtheusPedidosMonitorService
             'ORIGEM' => 'Origem / canal',
             'Marketplace' => 'Marketplace',
             'USUARIO_INTERACAO' => 'Usuario',
-            'PED_INTERNO' => 'Ped. Protheus',
-            'COD_CLIENTE' => 'Cod. cliente',
-            'CPF_CNPJ' => 'CPF/CNPJ',
-            'RAZAO_SOCIAL' => 'Nome do cliente',
             'ID_HUB' => 'ID Hub',
         ];
     }
